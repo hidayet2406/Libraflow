@@ -1,0 +1,46 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Check, X } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { Button, Sidebar, Topbar, Toast } from './components'
+import { BorrowingsScreen, BooksScreen, CatalogScreen, NotificationsScreen, ReportsScreen, ReservationsScreen, UsersScreen } from './backend-screens'
+import { DashboardScreen, SettingsScreen } from './screens'
+import type { ScreenId } from './types'
+import { api, clearSession, loadSession, saveSession, type ApiSession } from './api'
+
+const pageTitle: Record<ScreenId, string> = { dashboard:'Dashboard', books:'Book catalog', borrowings:'Borrowings', reservations:'Reservations', users:'Users', notifications:'Notifications', reports:'Reports', settings:'Settings', catalog:'Explore the catalog' }
+
+export default function App() {
+  const [auth,setAuth]=useState(()=>loadSession());const [screen,setScreen]=useState<ScreenId>(()=>auth.user?.role==='ADMIN'?'dashboard':'catalog');const [isMember,setIsMember]=useState(()=>auth.user?.role!=='ADMIN');const [search,setSearch]=useState('');const [menuOpen,setMenuOpen]=useState(false);const [toast,setToast]=useState('');const [dialog,setDialog]=useState('');const [authOpen,setAuthOpen]=useState(false)
+  const notify=useCallback((message:string)=>{setToast(message);window.setTimeout(()=>setToast(''),3200)},[])
+  useEffect(()=>{if(!auth.token)return;let live=true;api.me(auth.token).then(user=>{if(live)setAuth(current=>({...current,user}))}).catch(()=>{if(live){clearSession();setAuth({token:'',user:null});setIsMember(true);setScreen('catalog')}});return()=>{live=false}},[])
+  useEffect(()=>{if(auth.user?.role==='USER'&&['dashboard','books','users','reports'].includes(screen)){setScreen('catalog');setSearch('');setMenuOpen(false)}},[auth.user,screen])
+  const navigate=(id:ScreenId)=>{const target=auth.user?.role==='USER'&&['dashboard','books','users','reports'].includes(id)?'catalog':id;if(target!==id)notify('That page is only available to administrators.');setScreen(target);if(!auth.token){if(target==='catalog')setIsMember(true);else if(target==='dashboard')setIsMember(false)}setSearch('');setMenuOpen(false);document.querySelector('.main-scroll')?.scrollTo({top:0})}
+  const onAuthenticated=(session:ApiSession)=>{saveSession(session);setAuth({token:session.accessToken,user:session.user});const member=session.user.role==='USER';setIsMember(member);setScreen(member?'catalog':'dashboard');setSearch('');setAuthOpen(false);notify(`Signed in as ${session.user.fullName}.`)}
+  const signOut=()=>{clearSession();setAuth({token:'',user:null});setIsMember(true);setScreen('catalog');setSearch('');setMenuOpen(false);notify('You have signed out.')}
+  const props={search,onToast:notify,navigate,onAction:setDialog,isMember,accessToken:auth.token||undefined,authUser:auth.user,onSignIn:()=>setAuthOpen(true)}
+  const submitAction=async(form:HTMLFormElement)=>{const values=new FormData(form);try{if(dialog==='Add New Book'){const totalCopies=Number(values.get('Copies'));await api.createBook({title:String(values.get('Book title')||'').trim(),author:String(values.get('Author')||'').trim(),category:String(values.get('Genre')||'').trim(),isbn:String(values.get('ISBN')||'').trim(),totalCopies,availableCopies:totalCopies});window.dispatchEvent(new Event('libraflow:books-updated'));notify('Book added to the live catalogue.')}else if(dialog==='Register User'&&auth.token){await api.createUser(auth.token,String(values.get('Full name')||''),String(values.get('Email address')||''),String(values.get('Password')||''));window.dispatchEvent(new Event('libraflow:users-updated'));notify('User registered.')}else{notify('Sign in with an administrator account to register a user.');return}setDialog('')}catch(error){notify(error instanceof Error?error.message:'The request could not be completed.')}}
+  let content: ReactNode
+  switch(screen){
+    case 'dashboard': content=<DashboardScreen {...props}/>;break
+    case 'books': content=<BooksScreen {...props}/>;break
+    case 'borrowings': content=<BorrowingsScreen {...props}/>;break
+    case 'reservations': content=<ReservationsScreen {...props}/>;break
+    case 'users': content=<UsersScreen {...props}/>;break
+    case 'notifications': content=<NotificationsScreen {...props}/>;break
+    case 'reports': content=<ReportsScreen {...props}/>;break
+    case 'settings': content=<SettingsScreen {...props}/>;break
+    case 'catalog': content=<CatalogScreen {...props}/>;break
+  }
+  return <div className="app-frame"><Sidebar screen={screen} isMember={isMember} navigate={navigate} open={menuOpen} close={()=>setMenuOpen(false)} authUser={auth.user} onSignIn={()=>setAuthOpen(true)} onSignOut={signOut}/><div className="workspace"><Topbar search={search} setSearch={setSearch} onMenu={()=>setMenuOpen(true)} isMember={isMember} authUser={auth.user} onSignIn={()=>setAuthOpen(true)} onSignOut={signOut}/><main className={`main-scroll ${screen==='dashboard'?'dashboard-content':''}`}><div className="page-content">{content}</div></main></div><Toast message={toast} close={()=>setToast('')}/>{dialog&&<ActionDialog action={dialog} close={()=>setDialog('')} submit={submitAction}/>}{authOpen&&<AuthDialog close={()=>setAuthOpen(false)} onAuthenticated={onAuthenticated}/>}<div className="sr-only" aria-live="polite">{pageTitle[screen]}</div></div>
+}
+
+function ActionDialog({action,close,submit}:{action:string;close:()=>void;submit:(form:HTMLFormElement)=>void}){
+  const fields=action==='Add New Book'?['Book title','Author','Genre','ISBN','Copies']:action==='Register User'?['Full name','Email address','Password']:action==='Issue Book'?['Book title','Member','Branch','Due date']:['Book title','Member','Pickup branch']
+  return <div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><form className="action-dialog" onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}><div className="dialog-heading"><span><h2>{action}</h2><p>{action==='Add New Book'?'This title will be saved to the live book catalogue.':action==='Register User'?'Create a new standard library account.':'This action is not available from the current screen.'}</p></span><button type="button" className="icon-button" aria-label="Close" onClick={close}><X size={18}/></button></div><div className="dialog-fields">{fields.map((field)=><label key={field}>{field}{field.toLowerCase().includes('branch')?<select name={field} defaultValue="Central Library">{['Central Library','Riverside Branch','West End Branch'].map(b=><option key={b}>{b}</option>)}</select>:<input name={field} required type={field==='Email address'?'email':field==='Copies'?'number':field==='Due date'?'date':field==='Password'?'password':'text'} min={field==='Copies'?'0':undefined} minLength={field==='Password'?8:undefined} placeholder={field==='Copies'?'1':''}/>}</label>)}</div><div className="dialog-actions"><Button variant="secondary" onClick={close}>Cancel</Button><Button type="submit" disabled={!['Add New Book','Register User'].includes(action)}><Check size={14}/>{action==='Issue Book'?'Issue book':action==='New Reservation'?'Place reservation':'Save'}</Button></div></form></div>
+}
+
+function AuthDialog({close,onAuthenticated}:{close:()=>void;onAuthenticated:(session:ApiSession)=>void}){
+  const [mode,setMode]=useState<'login'|'register'>('login');const [error,setError]=useState('');const [busy,setBusy]=useState(false)
+  async function submit(form:HTMLFormElement){const values=new FormData(form);setBusy(true);setError('');try{const email=String(values.get('email')||'');const password=String(values.get('password')||'');const session=mode==='login'?await api.login(email,password):await api.register(String(values.get('fullName')||''),email,password);onAuthenticated(session)}catch(reason){setError(reason instanceof Error?reason.message:'Authentication failed.')}finally{setBusy(false)}}
+  return <div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}><form className="action-dialog" onSubmit={event=>{event.preventDefault();void submit(event.currentTarget)}}><div className="dialog-heading"><span><h2>{mode==='login'?'Sign in to LibraFlow':'Create a library account'}</h2><p>Use the account managed by the LibraFlow user service.</p></span><button type="button" className="icon-button" aria-label="Close" onClick={close}><X size={18}/></button></div><div className="dialog-fields">{mode==='register'&&<label>Full name<input name="fullName" required minLength={2} maxLength={120}/></label>}<label>Email address<input name="email" type="email" required autoComplete="email"/></label><label>Password<input name="password" type="password" required minLength={mode==='register'?8:1} autoComplete={mode==='login'?'current-password':'new-password'}/></label></div>{error&&<p className="auth-error" role="alert">{error}</p>}<div className="dialog-actions"><Button variant="secondary" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'Create account':'Back to sign in'}</Button><Button type="submit" disabled={busy}>{busy?'Please wait…':mode==='login'?'Sign in':'Register'}</Button></div></form></div>
+}

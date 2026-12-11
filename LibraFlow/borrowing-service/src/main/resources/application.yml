@@ -1,0 +1,101 @@
+spring:
+  application:
+    name: borrowing-service
+  datasource:
+    url: ${BORROWING_DB_URL:jdbc:postgresql://borrowing-db:5432/borrowing_db}
+    username: ${BORROWING_DB_USER}
+    password: ${BORROWING_DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    consumer:
+      group-id: borrowing-service-saga
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+      observation-enabled: true
+    template:
+      observation-enabled: true
+resilience4j:
+  circuitbreaker:
+    instances:
+      userService:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:
+          - com.libraflow.borrowingservice.exception.UserNotFoundException
+          - com.libraflow.borrowingservice.exception.BookNotFoundException
+          - com.libraflow.borrowingservice.exception.BookUnavailableException
+      bookService:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:
+          - com.libraflow.borrowingservice.exception.BookNotFoundException
+          - com.libraflow.borrowingservice.exception.BookUnavailableException
+  retry:
+    instances:
+      userService:
+        max-attempts: 3
+        wait-duration: 300ms
+        retry-exceptions:
+          - com.libraflow.borrowingservice.exception.ServiceUnavailableException
+server:
+  port: ${SERVER_PORT:8083}
+
+management:
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  endpoint:
+    prometheus:
+      access: read-only
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://zipkin:9411/api/v2/spans}
+
+app:
+  security:
+    jwt:
+      issuer: libraflow-user-service
+  services:
+    user-url: ${USER_SERVICE_URL:http://user-service:8081}
+    book-url: ${BOOK_SERVICE_URL:http://book-service:8082}
+    connect-timeout-ms: ${SERVICE_CONNECT_TIMEOUT_MS:1000}
+    read-timeout-ms: ${SERVICE_READ_TIMEOUT_MS:3000}
+  kafka:
+    topics:
+      borrowing-commands: library.borrowing.commands.v1
+      book-events: library.book.events.v1
+      borrowing-events: library.borrowing.events.v1
+  outbox:
+    poll-interval-ms: 1000
