@@ -1,6 +1,6 @@
 # LibraFlow — Paylanmış Kitabxana İdarəetmə Sistemi
 
-LibraFlow istifadəçiləri, kitab kataloqunu, kitab götürmə və qaytarma proseslərini idarə edən mikroservis əsaslı layihədir. Backend Java 21 və Spring Boot ilə hazırlanıb. Servislər REST, Kafka və RabbitMQ vasitəsilə əlaqə saxlayır; hər əsas servis öz PostgreSQL bazasına malikdir.
+LibraFlow istifadəçiləri, kitab kataloqunu, kitab götürmə və qaytarma proseslərini idarə edən mikroservis əsaslı layihədir. Backend Java 21 və Spring Boot ilə hazırlanıb. Servislər REST, Kafka və RabbitMQ vasitəsilə əlaqə saxlayır. Məlumat saxlayan servislərin öz PostgreSQL bazaları var.
 
 ## Layihənin imkanları
 
@@ -32,8 +32,12 @@ flowchart LR
     Borrow -->|Borclanma əmri| Kafka[(Kafka)]
     Kafka -->|Əmr| Book
     Book -->|Nəticə hadisəsi| Kafka
-    Kafka -->|Borclanma hadisəsi| Notice
-    Notice -->|Bildiriş| Rabbit[(RabbitMQ)]
+    Kafka -->|BookBorrowed / BookReturned| Notice
+    Notice --> NoticeDB
+    Notice -->|Email işi| EmailExchange{RabbitMQ email exchange}
+    EmailExchange --> EmailQueue[(Email queue)]
+    EmailQueue --> EmailSvc[Email Service :8085]
+    EmailSvc -->|SMTP| SMTP[Email provayderi]
 
     Gateway --> Redis[(Redis: rate limit)]
 ```
@@ -47,7 +51,8 @@ flowchart LR
 | User Service | `8081` | Qeydiyyat, giriş, profil və istifadəçi idarəetməsi |
 | Book Service | `8082` | Kitab kataloqu və nüsxə ehtiyatı |
 | Borrowing Service | `8083` | Kitab götürmə, qaytarma, rezervasiya və hesabatlar |
-| Notification Service | `8084` | Bildiriş qeydləri və e-poçt göndərmə abstraksiyası |
+| Notification Service | `8084` | Bildiriş qeydləri və email işlərinin növbəyə verilməsi |
+| Email Service | `8085` | RabbitMQ consumer və SMTP e-poçt göndərişi |
 | Kafka broker | `29092` | Host-dan Kafka bağlantısı |
 | Kafka UI | `8086` | Kafka topic və mesajlarını yoxlamaq |
 | RabbitMQ | `5672` | Mesaj brokeri |
@@ -76,11 +81,27 @@ Kitab götürmə bir neçə servisin məlumat bazasına toxunduğu üçün sinxr
 3. Outbox dispatcher mesajı Kafka-ya göndərir. API dərhal `202 Accepted` və `requestId` qaytarır.
 4. Book Service əmri qəbul edir və kitabın mövcud nüsxəsini ayırmağa çalışır. Nüsxə varsa `BookReserved`, yoxdursa `BookReservationFailed` hadisəsi yaradır.
 5. Borrowing Service hadisəni emal edib Saga-nı uğurlu və ya rədd edilmiş vəziyyətə keçirir. Uğurlu borclanma 14 günlük müddətlə qeydə alınır.
-6. `BookBorrowed` və ya `BookReturned` hadisəsi Notification Service-ə çatır və RabbitMQ bildiriş növbəsinə ötürülür.
+6. Notification Service `BookBorrowed` və ya `BookReturned` hadisəsini Kafka-dan oxuyur, bildirişi saxlayır və email işini RabbitMQ-ya göndərir. Email Service işi götürüb SMTP ilə məktub göndərir.
 
 Outbox biznes məlumatını və göndəriləcək hadisəni eyni verilənlər bazası transaction-ında saxlayır. Kafka mesajı yenidən çatdıra bildiyindən `Idempotency-Key` və işlənmiş hadisə ID-ləri eyni əməliyyatın təkrar icrasının qarşısını almağa kömək edir.
 
-Kafka topic-ləri:
+## Kafka və hadisələr
+
+Kafka kitab götürmə prosesində əmrləri və nəticələri servislər arasında daşıyır. Book Service kitab nüsxəsini ayırır və nəticəni Kafka-ya yazır. Borrowing Service nəticəyə əsasən borclanmanı tamamlayır və ya sorğunu rədd edir.
+
+```mermaid
+flowchart LR
+    Borrow[Borrowing Service] -->|BookBorrowRequested| Commands[(Kafka commands)]
+    Commands --> Book[Book Service]
+    Book -->|BookReserved / BookReservationFailed| Results[(Kafka book events)]
+    Results --> Borrow
+    Borrow -->|BookBorrowed / BookReturned| Events[(Kafka borrowing events)]
+    Events --> Notice[Notification Service]
+    Notice -->|Email işi| Rabbit[(RabbitMQ)]
+    Rabbit --> Email[Email Service]
+```
+
+Layihədə istifadə olunan topic-lər
 
 | Topic | Təyinat |
 |---|---|
@@ -88,23 +109,62 @@ Kafka topic-ləri:
 | `library.book.events.v1` | Kitab nüsxəsinin ayrılma nəticəsi |
 | `library.borrowing.events.v1` | Kitab götürülməsi və qaytarılması hadisələri |
 
-Topic-lərin konfiqurasiyası `book-service/src/main/resources/application.yml` və `borrowing-service/src/main/resources/application.yml` fayllarındadır. Kafka consumer mesajı emal edə bilmədikdə bir neçə dəfə yenidən yoxlayır, sonra onu `.DLT` sonluğu olan dead-letter topic-ə göndərir.
+Topic-lərin konfiqurasiyası `book-service/src/main/resources/application.yml` və `borrowing-service/src/main/resources/application.yml` fayllarındadır. Book və Borrowing servislərinin Kafka listener-lərində emal xətaları üçün retry və `.DLT` topic-lərinə yönləndirmə konfiqurasiyası var.
 
 ## RabbitMQ və bildirişlər
 
-Notification Service `library.borrowing.events.v1` topic-ini oxuyur və `BookBorrowed` ilə `BookReturned` hadisələrini RabbitMQ topic exchange-inə ötürür.
+Notification Service `library.borrowing.events.v1` Kafka topic-ini consumer kimi oxuyur, bildiriş qeydini `notification_db`-də saxlayır və email işini RabbitMQ exchange-ə göndərir. Email Service həmin növbənin consumer-idir və SMTP vasitəsilə məktubu göndərir.
 
-- Exchange: `libraflow.notifications.v1`
-- Routing key-lər: `notification.book.borrowed`, `notification.book.returned`
-- Queue: `libraflow.notifications.v1.queue`
-- Dead-letter exchange: `libraflow.notifications.dlx.v1`
-- Dead-letter queue: `libraflow.notifications.dlq.v1`
+- Email exchange: `libraflow.email.v1` (routing key: `email.send`)
+- Email queue: `libraflow.email.v1.queue`
+- Email dead-letter exchange/queue: `libraflow.email.dlx.v1` / `libraflow.email.dlq.v1`
 
-Rabbit listener mesajı üç dəfəyədək yenidən emal etməyə çalışır; cəhdlər də uğursuz olsa, mesaj dead-letter queue-ya yönləndirilir. Hazırkı `MockEmailSender` real e-poçt göndərmir, mesajı tətbiqin log qeydinə yazır.
+Email Service göndərişi ümumilikdə üç dəfə sınayır. Cəhdlər uğursuz olsa, mesaj DLQ-ya yönləndirilir. SMTP parametrləri `.env` faylındakı `SMTP_*` dəyişənləri ilə verilir. `.env.example`-də nümunə dəyərlər var. Onları real provayder məlumatları ilə əvəz edin. Bildiriş API-sindəki qeyd email işi növbəyə veriləndə `QUEUED` statusu alır. Bu status SMTP çatdırılmasını təsdiqləmir.
+
+## Xətalara davamlılıq
+
+### Circuit Breaker və REST çağırışları
+
+Borrowing Service Resilience4j ilə User Service-ə istifadəçi yoxlamasını, Book Service-ə isə birbaşa nüsxə ayırma və geri qaytarma çağırışlarını qoruyur. Xəta nisbəti həddi keçdikdə Circuit Breaker çağırışları müvəqqəti dayandırır və servis əlçatmazlığı xətası qaytarır.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: Xəta həddi aşılır
+    Open --> HalfOpen: 10 saniyə gözləmə
+    HalfOpen --> Closed: Sınaq çağırışları uğurludur
+    HalfOpen --> Open: Xəta həddi aşılır
+```
+
+- Son 10 çağırış üzrə xəta nisbəti izlənir. Ən azı 5 çağırışdan sonra nisbət 50%-ə çatarsa, breaker açılır.
+- 10 saniyədən sonra ən çox 3 sınaq çağırışına icazə verilir. Nəticələrə görə breaker bağlanır və ya yenidən açılır.
+- Kitabın və ya istifadəçinin tapılmaması kimi biznes xətaları breaker-in xəta hesabına daxil edilmir.
+- User Service yoxlamasında müvəqqəti əlçatmazlıq üçün maksimum 3 cəhd və 300 ms gözləmə konfiqurasiya edilib. REST bağlantısı üçün standart vaxt limiti 1 saniyə, oxuma üçün 3 saniyədir.
+
+Parametrlər `borrowing-service/src/main/resources/application.yml` faylındadır. Circuit Breaker-in REST çağırışlarına tətbiqi Kafka üzərindən gedən kitab ayırma addımını əhatə etmir.
+
+Məsələn, User Service cavab vermədikdə Borrowing Service vaxt limitindən sonra çağırışı uğursuz sayır. Xəta həddi keçilərsə, breaker açılır və növbəti çağırışları müvəqqəti rədd edir. Gözləmə müddətindən sonra sınaq çağırışları servisin bərpa olunub-olunmadığını müəyyənləşdirir.
+
+### Outbox, təkrar emal və Saga
+
+- **Outbox** hadisəni biznes dəyişikliyi ilə eyni DB transaction-ında saxlayır. Book və Borrowing servislərində dispatcher göndərilməmiş hadisələri standart olaraq 1 saniyəlik fasilə ilə yoxlayır və Kafka-ya göndərməyə çalışır.
+- **Idempotency** eyni `Idempotency-Key` ilə təkrar sorğunun və artıq işlənmiş hadisənin təkrar emalının qarşısını almağa kömək edir. İşlənmiş hadisə ID-ləri Book və Borrowing servislərində saxlanır.
+- **Saga** kitab ayırma nəticəsini gözləyir. Borclanma qeydi tamamlana bilməzsə, uyğun kompensasiya yolu ayrılmış nüsxənin geri buraxılmasını tələb edə bilər.
+- **Kafka retry və DLT** Book və Borrowing listener-lərində təkrar edilə bilən emal xətaları üçün 1 saniyə fasilə ilə 3 əlavə cəhd edir. Cəhdlər bitəndə mesaj `<topic>.DLT` ünvanına göndərilir. Bəzi xətalar dərhal DLT-yə yönləndirilə bilər.
+
+### Email göndərişinin davamlılığı
+
+Email Service SMTP xətasında eyni işi ümumilikdə 3 dəfə sınayır. İlk cəhddən sonra gözləmə 1 saniyə, növbəti cəhddən əvvəl 2 saniyədir. Uğursuz iş `libraflow.email.dlq.v1` növbəsinə düşür. Səbəb aradan qaldırıldıqdan sonra mesajı yenidən göndərmək üçün operator müdaxiləsi tələb olunur.
+
+SMTP göndərişi ilə mesajın təsdiqi atomik deyil. Göndərişdən dərhal sonra bağlantı kəsilərsə, təkrar çatdırılma eyni məktubun ikinci dəfə göndərilməsinə səbəb ola bilər.
+
+### Sorğu limiti və lokal mühit
+
+API Gateway Redis ilə IP üzrə sorğu limitini tətbiq edir. Hazırkı limit saniyədə 10 sorğu, qısa müddətli tutum isə 20 sorğudur. Lokal Kafka bir broker və replication factor 1 ilə işləyir. Broker dayanarsa, həmin brokerdəki məlumat üçün əlavə replika yoxdur.
 
 ## Məlumatların saxlanması
 
-Hər servis öz məlumatlarını saxlayır:
+Məlumat bazası olan servislər məlumatlarını ayrı saxlayır.
 
 - User Service → `user_db`
 - Book Service → `book_db`
@@ -154,7 +214,7 @@ docker compose ps
 İlk build Java asılılıqlarını və Docker image-lərini endirdiyinə görə bir neçə dəqiqə çəkə bilər. Log-lara baxmaq üçün:
 
 ```powershell
-docker compose logs -f api-gateway user-service book-service borrowing-service notification-service
+docker compose logs -f api-gateway user-service book-service borrowing-service notification-service email-service
 ```
 
 Sistemi dayandırıb məlumatları saxlamaq üçün:
@@ -286,7 +346,8 @@ api-gateway/          Gateway və rate limit
 user-service/         Giriş, istifadəçi hesabları və JWT
 book-service/         Kataloq və kitab nüsxələri
 borrowing-service/    Borclanma, qaytarma, rezervasiya, Saga və Outbox
-notification-service/ Kafka relay, RabbitMQ listener və bildiriş API-si
+notification-service/ Kafka consumer, RabbitMQ producer və bildiriş API-si
+email-service/        RabbitMQ consumer və SMTP e-poçt göndərişi
 frontend/             React + TypeScript interfeysi
 infra/                Prometheus və Grafana konfiqurasiyası
 docker-compose.yml    Lokal sistemin ümumi konfiqurasiyası
@@ -294,7 +355,7 @@ docker-compose.yml    Lokal sistemin ümumi konfiqurasiyası
 
 ## Mövcud məhdudiyyətlər
 
-- `MockEmailSender` real e-poçt göndərmir.
+- SMTP provayderinin əlçatanlığı və konfiqurasiyası email göndərişinə təsir edir; uğursuz mesajlar email DLQ-da qalır.
 - Kitab və borclanma məlumatları filiallar üzrə ayrıca inventar modelinə malik deyil; hesabatlar bütün kitabxana şəbəkəsi üzrə hazırlanır.
 - Docker Compose-dəki Kafka bir broker və replication factor 1 ilə qurulmuş inkişaf mühitidir.
 - REST API üçün Swagger/OpenAPI UI konfiqurasiya edilməyib.

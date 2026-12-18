@@ -1,0 +1,302 @@
+Act as a Senior Java Backend Engineer and Software Architect.
+
+I want to build a professional Distributed Library Management System using Microservices Architecture.
+
+The project must demonstrate real-world distributed systems concepts and follow clean code, SOLID principles, maintainable architecture, and production-oriented development practices.
+Use the following technologies:
+- Java 21
+- Spring Boot 3.x
+- Spring Cloud
+- Spring Cloud Gateway
+- Spring Data JPA
+- Spring Security
+- JWT Authentication
+- PostgreSQL
+- Apache Kafka
+- RabbitMQ
+- Docker and Docker Compose
+- Maven
+- REST APIs
+- Resilience4j
+- JUnit 5
+- Mockito
+- Testcontainers
+- OpenAPI / Swagger
+- Prometheus and Grafana
+- Zipkin or OpenTelemetry for distributed tracing
+Choose compatible stable versions of all dependencies.
+Create the following independent services:
+Responsibilities:
+- Central entry point for all client requests.
+- Route requests to appropriate microservices.
+- JWT authentication integration.
+- Request filtering.
+- Centralized error handling.
+- Rate limiting where appropriate.
+Default port: 8080.
+Responsibilities:
+- User registration.
+- User login.
+- JWT access token generation.
+- User profile management.
+- Role-based authorization.
+- Password encryption using BCrypt.
+Roles:
+- ADMIN
+- USER
+Database: PostgreSQL.
+
+Default port: 8081.
+Responsibilities:
+- Create books.
+- Update books.
+- Delete books.
+- Get book by ID.
+- List all books.
+- Search books by title, author, or ISBN.
+- Track book availability.
+- Reserve and release books.
+Database: PostgreSQL.
+
+Default port: 8082.
+Responsibilities:
+- Borrow books.
+- Return books.
+- Reserve books.
+- Track borrowing history.
+- Track due dates.
+- Handle borrowing status.
+- Validate borrowing requests.
+- Publish borrowing events to Apache Kafka.
+Database: PostgreSQL.
+
+Default port: 8083.
+Responsibilities:
+- Consume notification messages through RabbitMQ.
+- Process book borrowing notifications.
+- Process book return notifications.
+- Send email notifications (implement an email abstraction and a development-friendly mock implementation).
+- Handle failed messages.
+- Implement Dead Letter Queue.
+Default port: 8084.
+Each microservice must have its own PostgreSQL database.
+
+Do not directly access another microservice's database.
+
+Use REST APIs or asynchronous messaging for inter-service communication.
+
+Suggested databases:
+- user_db
+- book_db
+- borrowing_db
+Notification Service may use its own database if persistence is needed.
+Implement event-driven communication.
+
+Create events such as:
+- BookBorrowRequested
+- BookBorrowed
+- BookReturned
+- BookReserved
+- BookReservationCancelled
+Use Kafka producers and consumers.
+
+Requirements:
+- Use JSON event serialization.
+- Include eventId, eventType, timestamp, and correlationId.
+- Handle duplicate events.
+- Implement idempotent event consumers.
+- Handle consumer failures.
+- Configure retry and Dead Letter Topic where appropriate.
+Use RabbitMQ for asynchronous notification delivery.
+
+Requirements:
+- Create exchanges, queues, and routing keys.
+- Configure message listeners.
+- Implement notification consumers.
+- Handle failed messages.
+- Configure Dead Letter Exchange and Dead Letter Queue.
+- Implement retry mechanisms.
+Example: When a BookBorrowed event is processed, trigger a notification message through RabbitMQ.
+Implement Saga Pattern for distributed borrowing transactions.
+
+Use Choreography-based Saga with Kafka events initially.
+
+Example workflow:
+1. User borrowing request is received.
+2. Validate the user.
+3. Check book availability.
+4. Reserve the book.
+5. Create borrowing record.
+6. Publish BookBorrowed event.
+7. Trigger notification.
+If any step fails:
+- Publish failure events.
+- Execute compensating transactions.
+- Release book reservation when necessary.
+- Maintain consistent business state.
+Use explicit Saga states and handle duplicate or out-of-order events.
+
+Do not use distributed database transactions.
+Implement Idempotency for critical operations.
+
+Requirements:
+- Support Idempotency-Key HTTP headers for borrowing requests.
+- Store idempotency keys in PostgreSQL.
+- Prevent duplicate borrowing operations.
+- Return the original response for repeated requests with the same key.
+- Use database unique constraints.
+- Make Kafka consumers idempotent.
+- Prevent duplicate notifications.
+Handle concurrent requests safely using database transactions and appropriate locking.
+Implement Resilience4j.
+- Configure CLOSED, OPEN, and HALF_OPEN states.
+- Protect communication between microservices.
+- Implement fallback methods.
+- Retry temporary failures.
+- Configure maximum attempts and delay.
+- Avoid retrying non-recoverable errors.
+- Configure connection and response timeouts.
+- Protect APIs from excessive requests.
+Use appropriate configurations for each service.
+The project must demonstrate:
+- Microservices Architecture.
+- Event-driven Architecture.
+- Asynchronous Communication.
+- Eventual Consistency.
+- Saga Pattern.
+- Idempotency.
+- Circuit Breaker.
+- Retry Pattern.
+- Timeout.
+- Fault Tolerance.
+- Dead Letter Queue.
+- API Gateway.
+- Load Balancing.
+- Distributed Tracing.
+- Centralized Monitoring.
+Explain these concepts in the README with examples from this project.
+Create a complete docker-compose.yml.
+
+It must include:
+- PostgreSQL databases.
+- Apache Kafka.
+- Kafka UI if appropriate.
+- RabbitMQ with management UI.
+- API Gateway.
+- All microservices.
+- Prometheus.
+- Grafana.
+- Zipkin or tracing infrastructure.
+Configure:
+- Docker networks.
+- Persistent volumes.
+- Environment variables.
+- Health checks.
+- Service dependencies.
+All services must be runnable using Docker Compose.
+Implement:
+- Unit tests with JUnit 5 and Mockito.
+- Controller tests.
+- Repository tests.
+- Integration tests.
+- Kafka integration tests.
+- RabbitMQ integration tests.
+- Idempotency tests.
+- Circuit Breaker tests.
+- Saga compensation tests.
+Use Testcontainers for integration testing where appropriate.
+Generate Swagger / OpenAPI documentation for REST endpoints.
+
+Use consistent HTTP status codes.
+
+Implement centralized exception handling.
+
+Use DTOs rather than exposing JPA entities directly.
+
+Validate request bodies using Jakarta Validation.
+Follow these rules:
+- SOLID principles.
+- Clean Code.
+- Layered architecture.
+- Dependency Injection.
+- DTO pattern.
+- Repository pattern.
+- Service layer separation.
+- Meaningful naming conventions.
+- Avoid unnecessary code duplication.
+- Never hardcode passwords, secrets, or credentials.
+- Use environment variables.
+- Add structured logging.
+- Handle exceptions properly.
+Use a Maven multi-module project or a well-organized monorepo.
+
+Keep each microservice independently buildable and deployable.
+
+Suggested structure:
+
+distributed-library-system/ api-gateway/ user-service/ book-service/ borrowing-service/ notification-service/ docker-compose.yml README.md .env.example
+
+Each service should have its own:
+- pom.xml
+- src/main/java
+- src/main/resources
+- src/test/java
+- application.yml
+IMPORTANT:
+
+Do not generate the entire project in one uncontrolled step.
+
+Work incrementally.
+
+Phase 1:
+- Create the project structure.
+- Configure Maven.
+- Create all microservice skeletons.
+- Configure Docker Compose infrastructure.
+- Verify that the services start.
+Phase 2:
+- Implement User Management Service.
+- Configure PostgreSQL.
+- Implement JWT authentication.
+- Write tests.
+Phase 3:
+- Implement Book Management Service.
+- Implement CRUD operations.
+- Configure book availability.
+- Write tests.
+Phase 4:
+- Implement Borrowing Service.
+- Implement borrowing and returning.
+- Integrate User and Book services.
+Phase 5:
+- Integrate Apache Kafka.
+- Implement event producers and consumers.
+- Implement Choreography-based Saga.
+- Implement compensating transactions.
+Phase 6:
+- Integrate RabbitMQ.
+- Implement Notification Service.
+- Implement retry and Dead Letter Queue.
+Phase 7:
+- Implement Idempotency.
+- Implement Circuit Breaker.
+- Implement Retry and Timeout.
+- Implement Rate Limiting.
+Phase 8:
+- Configure API Gateway.
+- Configure monitoring and distributed tracing.
+- Complete integration tests.
+Phase 9:
+- Complete Docker deployment.
+- Write comprehensive README.md.
+- Provide instructions for running and testing the entire project.
+After each phase:
+1. Explain what was implemented.
+2. List the files created or modified.
+3. Explain important architectural decisions.
+4. Run the relevant tests and builds.
+5. Fix errors before moving to the next phase.
+6. Wait for my approval before proceeding to the next phase.
+Do not skip phases.
+
+Do not claim that a feature works unless it has been implemented and tested.

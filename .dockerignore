@@ -1,0 +1,16 @@
+**/target
+**/node_modules
+frontend
+output
+.presentation-work
+.git
+.idea
+.vscode
+.env
+*.pptx*
+*.png
+*.webp
+*.inspect.json
+*.inspect.ndjson
+layout-*.json
+teqdimat

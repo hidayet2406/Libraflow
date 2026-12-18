@@ -1,0 +1,58 @@
+spring:
+  application:
+    name: email-service
+  rabbitmq:
+    host: ${RABBITMQ_HOST:rabbitmq}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false
+        observation-enabled: true
+    template:
+      observation-enabled: true
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SMTP_AUTH:false}
+          starttls:
+            enable: ${SMTP_STARTTLS:true}
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
+server:
+  port: ${SERVER_PORT:8085}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+app:
+  mail:
+    from: ${SMTP_FROM:noreply@libraflow.local}
+  rabbitmq:
+    exchange: libraflow.email.v1
+    routing-key: email.send
+    queue: libraflow.email.v1.queue
+    dead-letter-exchange: libraflow.email.dlx.v1
+    dead-letter-queue: libraflow.email.dlq.v1
+    dead-letter-routing-key: email.dead
+  retry:
+    max-attempts: 3
+    initial-interval-ms: 1000
+    multiplier: 2
+    max-interval-ms: 10000
